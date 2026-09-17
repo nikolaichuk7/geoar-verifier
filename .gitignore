@@ -1,0 +1,17 @@
+gcp-cvm/secrets/
+
+# The SSR 2026 paper's experiment: harness, campaign write-ups and run data.
+# Kept private at the lead author's request until the co-authors agree to
+# publish. The files remain on the author's machine; nothing is deleted.
+early-attestation/
+gcp-cvm/launch-atls-9.sh
+gcp-cvm/probe-atls-9.sh
+gcp-cvm/launch-atls-full.sh
+gcp-cvm/launch-attested-tls.sh
+gcp-cvm/launch-binder-matrix.sh
+gcp-cvm/probe-binder-matrix.sh
+gcp-cvm/probe-attested-tls.sh
+gcp-cvm/launch-sealed-tik.sh
+gcp-cvm/probe-sealed-tik.sh
+gcp-cvm/evidence-attls/
+gcp-cvm/evidence-sealed-tik/
