@@ -30,6 +30,22 @@ def sig_ok(rep, cert):
     r=int.from_bytes(rep[0x2A0:0x2A0+48],"little"); s=int.from_bytes(rep[0x2A0+72:0x2A0+120],"little")
     try: cert.public_key().verify(asn1.encode_dss_signature(r,s), rep[:0x2A0], ec.ECDSA(hashes.SHA384())); return True
     except Exception: return False
+def chain_ok_openssl(vcek_der_path, chain_pem):
+    """VCEK -> ASK (SEV-Milan) -> ARK-Milan, verified by `openssl verify`. The KDS chain file is
+    [ASK, ARK]; the ARK is the trust anchor (self-signed), the ASK is the untrusted intermediate."""
+    import re as _re, subprocess, tempfile
+    blocks = _re.findall(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----\n?", chain_pem, _re.S)
+    if len(blocks) != 2: return False
+    ask, ark = blocks
+    with tempfile.TemporaryDirectory() as t:
+        open(os.path.join(t,"ask.pem"),"wb").write(ask); open(os.path.join(t,"ark.pem"),"wb").write(ark)
+        leaf = subprocess.run(["openssl","x509","-inform","DER","-in",vcek_der_path], capture_output=True)
+        if leaf.returncode: return False
+        open(os.path.join(t,"vcek.pem"),"wb").write(leaf.stdout)
+        anchor_ok = subprocess.run(["openssl","verify","-CAfile",os.path.join(t,"ark.pem"),os.path.join(t,"ark.pem")], capture_output=True).returncode == 0
+        r = subprocess.run(["openssl","verify","-CAfile",os.path.join(t,"ark.pem"),"-untrusted",os.path.join(t,"ask.pem"),os.path.join(t,"vcek.pem")], capture_output=True)
+        return bool(anchor_ok and r.returncode == 0 and b": OK" in r.stdout)
+
 def chain_ok(leaf, chain):
     try:
         for child,parent in ((leaf,chain[0]),(chain[0],chain[1]),(chain[1],chain[1])):
@@ -53,9 +69,17 @@ def main(d):
     # 2. genuine Evidence
     vcek = load_cert(open(os.path.join(d,"cert-VCEK.bin"),"rb").read()) if os.path.exists(os.path.join(d,"cert-VCEK.bin")) else None
     signature_ok = sig_ok(rep, vcek) if vcek else False
-    try: chain = x509.load_pem_x509_certificates(get("https://kdsintf.amd.com/vcek/v1/Milan/cert_chain"))
-    except Exception: chain=None
-    chain_verified = chain_ok(vcek, chain) if (vcek and chain) else None
+    # Chain verification is delegated to OpenSSL: AMD's ASK/ARK certificates encode the RSA-PSS
+    # trailerField explicitly (a DEFAULT value), which the `cryptography` DER parser rejects.
+    # The chain recorded with the run (fetched from the KDS at capture time) is used first, so the
+    # verdict is reproducible offline; a live KDS fetch is the fallback.
+    chain_pem = None
+    recorded = os.path.join(d, "kds-vcek-cert_chain.pem")
+    if os.path.exists(recorded): chain_pem = open(recorded, "rb").read()
+    if not chain_pem:
+        try: chain_pem = get("https://kdsintf.amd.com/vcek/v1/Milan/cert_chain")
+        except Exception: chain_pem = None
+    chain_verified = chain_ok_openssl(os.path.join(d, "cert-VCEK.bin"), chain_pem) if (vcek and chain_pem) else None
     hw=[e for e in vcek.extensions if e.oid.dotted_string=="1.3.6.1.4.1.3704.1.4"] if vcek else []
     hwid_eq = (hw[0].value.value[-64:].hex()==chip) if hw else None
 
